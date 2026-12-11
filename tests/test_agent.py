@@ -153,6 +153,49 @@ def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
     assert "415-555-0123" not in holder["result"]["sanitized"]
 
 
+def test_run_agent_bounds_recursion_limit(monkeypatch):
+    # deepagents hard-codes recursion_limit=9999 (a looping model hangs for
+    # hours); run_agent must cap it, and with_config must merge — not replace —
+    # deepagents' own config metadata.
+    class FakeModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "fake"
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="done"))])
+
+    captured: dict = {}
+    real_create_deep_agent = agent.create_deep_agent
+
+    def spy_create_deep_agent(*args, **kwargs):
+        built = real_create_deep_agent(*args, **kwargs)
+
+        class Capture:
+            def with_config(self, config):
+                captured["merged"] = built.with_config(config)
+                return captured["merged"]
+
+            def invoke(self, messages):  # pre-fix path: no bounding at all
+                captured["unbounded"] = True
+
+        return Capture()
+
+    monkeypatch.setattr(agent, "init_chat_model", lambda *a, **k: FakeModel())
+    monkeypatch.setattr(agent, "create_deep_agent", spy_create_deep_agent)
+
+    run_agent(PROMPT, Settings.from_env(), {})
+
+    assert "unbounded" not in captured  # run_agent must go through with_config
+    config = captured["merged"].config
+    assert config["recursion_limit"] == 30
+    # deepagents' metadata survived the merge
+    assert config["metadata"]["ls_integration"] == "deepagents"
+
+
 def test_run_agent_denies_filesystem_access(monkeypatch):
     # Scripted model tries to write a file; the deny-all permission rule must
     # turn it into a permission-denied tool result, inside the real graph.

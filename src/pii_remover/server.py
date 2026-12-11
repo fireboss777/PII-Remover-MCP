@@ -1,5 +1,6 @@
 """Serveur MCP exposant l'outil ``sanitize_prompt``."""
 
+from langgraph.errors import GraphRecursionError
 from mcp.server.mcpserver import MCPServer
 from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR
@@ -27,13 +28,19 @@ def sanitize_prompt(prompt: str) -> dict:
     holder: dict = {}
     try:
         run_agent(prompt, settings, holder)
+    except GraphRecursionError:
+        # Plafond de tours : le LLM était disponible mais n'a jamais finalisé
+        # → masquage total, pas une erreur MCP.
+        return apply_anonymization(prompt, None)
     except Exception as exc:  # ConnectionError, openai.APIConnectionError, tout échec agent
         # Échec fermé : jamais de prompt non sanitisé en sortie.
+        # La classe d'erreur distingue une panne réseau d'un autre bug.
         raise MCPError(
-            INTERNAL_ERROR, f"LLM local indisponible sur {settings.base_url}"
+            INTERNAL_ERROR,
+            f"LLM local indisponible sur {settings.base_url} ({type(exc).__name__})",
         ) from exc
 
-    # finalize jamais appelé (plafond de tours, réponse non conforme) → masquage total.
+    # finalize jamais appelé (réponse non conforme) → masquage total.
     return holder.get("result") or apply_anonymization(prompt, None)
 
 

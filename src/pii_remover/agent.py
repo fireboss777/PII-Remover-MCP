@@ -64,5 +64,7 @@ def run_agent(prompt: str, settings: Settings, holder: dict) -> None:
         permissions=[
             FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny")
         ],
-    )
+        # with_config merges with deepagents' defaults (recursion_limit 9999):
+        # 30 steps bounds a tool-looping local model instead of hanging for hours.
+    ).with_config({"recursion_limit": 30})
     agent.invoke({"messages": [{"role": "user", "content": prompt}]})

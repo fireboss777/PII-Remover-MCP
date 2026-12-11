@@ -4,6 +4,7 @@ import httpx
 import openai
 import pytest
 
+from langgraph.errors import GraphRecursionError
 from mcp.shared.exceptions import MCPError
 
 from pii_remover.agent import make_finalize
@@ -82,6 +83,24 @@ def test_runner_failure_fails_closed_with_base_url(monkeypatch, error):
         sanitize_prompt(PROMPT)  # no return value: fail closed, never a prompt
 
     assert base_url in str(excinfo.value)
+    # the exception class names non-connection bugs instead of misattributing them
+    assert type(error).__name__ in str(excinfo.value)
+
+
+def test_turn_ceiling_masks_every_candidate(monkeypatch):
+    # The turn ceiling means the LLM was available but never finalized:
+    # mask-all output, not an MCPError.
+    def ceiling(prompt, settings, holder):
+        raise GraphRecursionError("Recursion limit of 30 reached")
+
+    monkeypatch.setattr("pii_remover.server.run_agent", ceiling)
+
+    result = sanitize_prompt(PROMPT)
+
+    assert "415-555-0123" not in result["sanitized"]
+    assert "jane@company.org" not in result["sanitized"]
+    assert len(result["report"]) == 2
+    assert set(result["mapping"].values()) == {"415-555-0123", "jane@company.org"}
 
 
 def test_clean_prompt_still_invokes_runner_once(monkeypatch):
