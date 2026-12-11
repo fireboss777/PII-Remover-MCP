@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -58,23 +60,37 @@ def test_finalize_keeps_only_valid_ids():
     assert len(result["report"]) == 1
 
 
-def test_second_finalize_corrects_the_sanitized_text():
+def test_second_finalize_redoes_a_complete_anonymization_of_the_original():
     holder = {"prompt": PROMPT}
     finalize = make_finalize(holder)
     phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
     finalize([phone_id])  # round 1: mask the phone only
 
-    # round 2 (health-check): ids now come from detection on the sanitized text
-    sanitized = holder["result"]["sanitized"]
-    email_id = next(
-        c.id for c in detect_pii(sanitized) if c.entity_type == "EMAIL_ADDRESS"
-    )
-    returned = finalize([email_id])
+    # round 2 (health-check): wider selection, ids from detect_pii on the original
+    finalize([c.id for c in detect_pii(PROMPT)])
 
-    assert "jane@company.org" not in returned
-    assert "[EMAIL_1]" in returned
-    # the first mask survives: the second call corrects, it does not restart
-    assert "[PHONE_NUMBER_1]" in returned
+    result = holder["result"]
+    # complete anonymization of the ORIGINAL prompt, single numbering
+    assert result["sanitized"] == (
+        "My phone number is [PHONE_NUMBER_1] and my email is [EMAIL_1]."
+    )
+    # mapping complete: round-1 entries are not lost
+    assert result["mapping"] == {
+        "[PHONE_NUMBER_1]": "415-555-0123",
+        "[EMAIL_1]": "jane@company.org",
+    }
+    assert len(result["report"]) == 2
+    # no placeholder collisions: each placeholder appears exactly once
+    for placeholder in result["mapping"]:
+        assert result["sanitized"].count(placeholder) == 1
+
+
+def test_finalize_never_raises_on_a_holder_without_prompt():
+    holder: dict = {}  # M1: the closure must not KeyError on a missing key
+
+    make_finalize(holder)([])
+
+    assert holder["result"] == {"sanitized": "", "report": [], "mapping": {}}
 
 
 def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
@@ -135,3 +151,43 @@ def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
     assert any(PROMPT in content for content in contents)
     assert holder["prompt"] == PROMPT
     assert "415-555-0123" not in holder["result"]["sanitized"]
+
+
+def test_run_agent_denies_filesystem_access(monkeypatch):
+    # Scripted model tries to write a file; the deny-all permission rule must
+    # turn it into a permission-denied tool result, inside the real graph.
+    class ScriptedModel(BaseChatModel):
+        seen: list = []
+
+        @property
+        def _llm_type(self) -> str:
+            return "scripted"
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            self.seen = list(messages)
+            if any(message.type == "tool" for message in messages):
+                message = AIMessage(content="done")
+            else:
+                tool_call = {
+                    "name": "write_file",
+                    "args": {"file_path": "/tmp/opencode/pwned.txt", "content": "x"},
+                    "id": "call_1",
+                    "type": "tool_call",
+                }
+                message = AIMessage(content="", tool_calls=[tool_call])
+            return ChatResult(generations=[ChatGeneration(message=message)])
+
+    model = ScriptedModel()
+    monkeypatch.setattr(agent, "init_chat_model", lambda *a, **k: model)
+
+    target = Path("/tmp/opencode/pwned.txt")
+    target.unlink(missing_ok=True)
+    run_agent(PROMPT, Settings.from_env(), {})
+
+    tool_messages = [str(m.content) for m in model.seen if m.type == "tool"]
+    assert any("permission denied" in content for content in tool_messages)
+    # the untrusted prompt never reached the host filesystem
+    assert not target.exists()
