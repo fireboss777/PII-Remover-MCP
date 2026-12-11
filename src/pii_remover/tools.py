@@ -3,8 +3,24 @@
 from dataclasses import dataclass
 
 from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NlpEngineProvider
 
-_analyzer = AnalyzerEngine()
+from pii_remover.config import Settings
+
+
+def _nlp_configuration() -> dict:
+    """Build Presidio's NLP config from the SPACY_MODEL setting."""
+    return {
+        "nlp_engine_name": "spacy",
+        "models": [{"lang_code": "en", "model_name": Settings.from_env().spacy_model}],
+    }
+
+
+_analyzer = AnalyzerEngine(
+    nlp_engine=NlpEngineProvider(
+        nlp_configuration=_nlp_configuration()
+    ).create_engine()
+)
 
 
 @dataclass

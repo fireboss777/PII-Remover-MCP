@@ -1,4 +1,4 @@
-from pii_remover.tools import Candidate, detect_pii
+from pii_remover.tools import Candidate, _nlp_configuration, detect_pii
 
 PROMPT_WITH_PII = "My phone number is 415-555-0123 and my email is jane@company.org."
 CLEAN_PROMPT = "The weather is lovely and the sky is blue."
@@ -30,3 +30,16 @@ def test_long_entity_excerpt_is_truncated_to_50_chars():
     assert urls, "long URL should be detected"
     assert len(urls[0].excerpt) == 50
     assert urls[0].excerpt == long_url[:50]
+
+
+def test_nlp_config_defaults_to_settings_spacy_model(monkeypatch):
+    monkeypatch.delenv("SPACY_MODEL", raising=False)
+    assert _nlp_configuration() == {
+        "nlp_engine_name": "spacy",
+        "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+    }
+
+
+def test_nlp_config_honors_spacy_model_env_override(monkeypatch):
+    monkeypatch.setenv("SPACY_MODEL", "en_core_web_md")
+    assert _nlp_configuration()["models"][0]["model_name"] == "en_core_web_md"
