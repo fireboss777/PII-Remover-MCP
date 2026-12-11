@@ -1,4 +1,10 @@
-from pii_remover.tools import Candidate, _nlp_configuration, detect_pii
+import logging
+
+from pii_remover.tools import (
+    _nlp_configuration,
+    apply_anonymization,
+    detect_pii,
+)
 
 PROMPT_WITH_PII = "My phone number is 415-555-0123 and my email is jane@company.org."
 CLEAN_PROMPT = "The weather is lovely and the sky is blue."
@@ -43,3 +49,73 @@ def test_nlp_config_defaults_to_settings_spacy_model(monkeypatch):
 def test_nlp_config_honors_spacy_model_env_override(monkeypatch):
     monkeypatch.setenv("SPACY_MODEL", "en_core_web_md")
     assert _nlp_configuration()["models"][0]["model_name"] == "en_core_web_md"
+
+
+def test_anonymization_masks_email_with_typed_placeholder_and_mapping_roundtrip():
+    email = next(c for c in detect_pii(PROMPT_WITH_PII) if c.entity_type == "EMAIL_ADDRESS")
+    original = PROMPT_WITH_PII[email.start : email.end]
+
+    result = apply_anonymization(PROMPT_WITH_PII, None)
+
+    assert "[EMAIL_1]" in result["sanitized"]
+    assert original not in result["sanitized"]
+    # roundtrip: placeholder resolves back to the exact original value
+    assert result["mapping"]["[EMAIL_1]"] == original
+
+
+def test_two_emails_get_sequential_placeholders_numbered_per_type():
+    prompt = "Write to jane@company.org or support@company.org for details."
+
+    result = apply_anonymization(prompt, None)
+
+    assert "[EMAIL_1]" in result["sanitized"]
+    assert "[EMAIL_2]" in result["sanitized"]
+    # numbering follows position order
+    assert result["sanitized"].index("[EMAIL_1]") < result["sanitized"].index("[EMAIL_2]")
+    assert result["mapping"] == {
+        "[EMAIL_1]": "jane@company.org",
+        "[EMAIL_2]": "support@company.org",
+    }
+
+
+def test_partial_selection_masks_only_the_chosen_candidate():
+    phone = next(c for c in detect_pii(PROMPT_WITH_PII) if c.entity_type == "PHONE_NUMBER")
+
+    result = apply_anonymization(PROMPT_WITH_PII, {phone.id})
+
+    assert "[PHONE_NUMBER_1]" in result["sanitized"]
+    assert "415-555-0123" not in result["sanitized"]
+    # exact selection: the unchosen candidate stays verbatim
+    assert "jane@company.org" in result["sanitized"]
+    assert "[EMAIL_1]" not in result["sanitized"]
+    assert result["report"] == [
+        {
+            "id": phone.id,
+            "type": "PHONE_NUMBER",
+            "start": phone.start,
+            "end": phone.end,
+            "action": "masked",
+        }
+    ]
+    assert result["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
+
+
+def test_original_values_never_appear_in_logs(caplog):
+    # Root DEBUG must be the inner at_level: it also raises the caplog handler
+    # level, which an outer at_level would otherwise override.
+    with caplog.at_level(logging.WARNING, logger="presidio-analyzer"), caplog.at_level(
+        logging.DEBUG
+    ):
+        # presidio-analyzer at DEBUG logs a context list rebuilt from the raw
+        # prompt (third-party, triggered by detect_pii alone); scope it out.
+        apply_anonymization(PROMPT_WITH_PII, None)
+    assert "jane@company.org" not in caplog.text
+    assert "415-555-0123" not in caplog.text
+
+
+def test_clean_prompt_is_unchanged_with_empty_report_and_mapping():
+    assert apply_anonymization(CLEAN_PROMPT, None) == {
+        "sanitized": CLEAN_PROMPT,
+        "report": [],
+        "mapping": {},
+    }
