@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     "mcp",
     "deepagents",
+    "langchain",
+    "langchain-openai",
     "presidio-analyzer",
     "presidio-anonymizer",
     "spacy",

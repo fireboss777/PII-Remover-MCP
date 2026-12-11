@@ -1,0 +1,137 @@
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from pii_remover import agent
+from pii_remover.agent import SYSTEM_PROMPT, make_finalize, run_agent
+from pii_remover.config import Settings
+from pii_remover.tools import detect_pii
+
+PROMPT = "My phone number is 415-555-0123 and my email is jane@company.org."
+
+
+def test_finalize_applies_anonymization_and_writes_holder_result():
+    phone = next(c for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
+    holder: dict = {}  # empty when make_finalize captures it
+    finalize = make_finalize(holder)
+    holder["prompt"] = PROMPT  # run_agent seeds this before invoking the agent
+
+    returned = finalize([phone.id])
+
+    # shapes only apply_anonymization can produce
+    assert holder["result"]["report"] == [
+        {
+            "id": phone.id,
+            "type": "PHONE_NUMBER",
+            "start": phone.start,
+            "end": phone.end,
+            "action": "masked",
+        }
+    ]
+    assert holder["result"]["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
+    assert "415-555-0123" not in holder["result"]["sanitized"]
+    assert "jane@company.org" in holder["result"]["sanitized"]
+    # the sanitized text is returned so the agent can health-check it
+    assert returned == holder["result"]["sanitized"]
+
+
+def test_finalize_masks_everything_when_no_id_is_valid():
+    holder = {"prompt": PROMPT}  # 2 candidates detected
+
+    make_finalize(holder)([999])  # hallucinated id → mask-all fallback, no raise
+
+    result = holder["result"]
+    assert "415-555-0123" not in result["sanitized"]
+    assert "jane@company.org" not in result["sanitized"]
+    assert len(result["report"]) == 2
+
+
+def test_finalize_keeps_only_valid_ids():
+    holder = {"prompt": PROMPT}
+    phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
+
+    make_finalize(holder)([phone_id, 999])
+
+    result = holder["result"]
+    assert "415-555-0123" not in result["sanitized"]
+    assert "jane@company.org" in result["sanitized"]  # invalid id ignored, not mask-all
+    assert len(result["report"]) == 1
+
+
+def test_second_finalize_corrects_the_sanitized_text():
+    holder = {"prompt": PROMPT}
+    finalize = make_finalize(holder)
+    phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
+    finalize([phone_id])  # round 1: mask the phone only
+
+    # round 2 (health-check): ids now come from detection on the sanitized text
+    sanitized = holder["result"]["sanitized"]
+    email_id = next(
+        c.id for c in detect_pii(sanitized) if c.entity_type == "EMAIL_ADDRESS"
+    )
+    returned = finalize([email_id])
+
+    assert "jane@company.org" not in returned
+    assert "[EMAIL_1]" in returned
+    # the first mask survives: the second call corrects, it does not restart
+    assert "[PHONE_NUMBER_1]" in returned
+
+
+def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
+    # No LLM: a scripted model asks for finalize once, then stops when it
+    # sees the tool message — everything else (tool schema conversion, graph
+    # execution, the closure) runs for real.
+    class ScriptedModel(BaseChatModel):
+        seen: list = []
+        bound: list = []
+
+        @property
+        def _llm_type(self) -> str:
+            return "scripted"
+
+        def bind_tools(self, tools, **kwargs):
+            self.bound = list(tools)
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            self.seen = list(messages)
+            if any(message.type == "tool" for message in messages):
+                message = AIMessage(content="done")
+            else:
+                tool_call = {
+                    "name": "finalize",
+                    "args": {"selected_ids": [1]},
+                    "id": "call_1",
+                    "type": "tool_call",
+                }
+                message = AIMessage(content="", tool_calls=[tool_call])
+            return ChatResult(generations=[ChatGeneration(message=message)])
+
+    settings = Settings.from_env()
+    holder: dict = {}
+    model = ScriptedModel()
+    captured = {}
+
+    def fake_init_chat_model(*args, **kwargs):
+        captured["model_args"] = (args, kwargs)
+        return model
+
+    monkeypatch.setattr(agent, "init_chat_model", fake_init_chat_model)
+
+    run_agent(PROMPT, settings, holder)
+
+    args, kwargs = captured["model_args"]
+    assert args == (settings.model,)
+    assert kwargs["model_provider"] == "openai"
+    assert kwargs["base_url"] == settings.base_url
+    assert kwargs["api_key"] == settings.api_key
+    assert kwargs["use_responses_api"] is False  # local endpoint: chat completions only
+    # the real graph bound both tools (langchain wraps callables as StructuredTool)
+    bound_names = {getattr(tool, "name", "") for tool in model.bound}
+    assert {"detect_pii", "finalize"} <= bound_names
+    # the model saw both prompts, and finalize wrote the holder
+    contents = [str(message.content) for message in model.seen]
+    assert any(SYSTEM_PROMPT in content for content in contents)
+    assert any(PROMPT in content for content in contents)
+    assert holder["prompt"] == PROMPT
+    assert "415-555-0123" not in holder["result"]["sanitized"]
