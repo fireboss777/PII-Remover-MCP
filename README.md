@@ -1,5 +1,15 @@
 # pii-remover
 
+[![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-%E2%9C%93-blue?logo=openai&logoColor=white)](https://modelcontextprotocol.io)
+[![python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org)
+[![local](https://img.shields.io/badge/100%25-local-green?logo=privacy&logoColor=white)](#local-llm-ollama)
+[![deepagents](https://img.shields.io/pypi/v/deepagents?label=deepagents)](https://pypi.org/project/deepagents/)
+[![langgraph](https://img.shields.io/pypi/v/langgraph?label=langgraph)](https://pypi.org/project/langgraph/)
+[![presidio](https://img.shields.io/pypi/v/presidio-analyzer?label=presidio)](https://pypi.org/project/presidio-analyzer/)
+[![spacy](https://img.shields.io/pypi/v/spacy?label=spacy)](https://pypi.org/project/spacy/)
+[![uv](https://img.shields.io/pypi/v/uv?label=uv)](https://docs.astral.sh/uv/)
+[![docker](https://img.shields.io/badge/docker-ready-blue?logo=docker&logoColor=white)](Dockerfile)
+
 MCP server (stdio) that strips PII (emails, phone numbers, …) from a prompt
 before it is sent to a local LLM. Detection is deterministic (Presidio +
 spaCy); a local agent (deepagents) may veto false positives — everything
