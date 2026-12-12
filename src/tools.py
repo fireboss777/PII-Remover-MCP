@@ -62,20 +62,22 @@ def detect_pii(prompt: str) -> list[Candidate]:
     ]
 
 
-def apply_anonymization(prompt: str, candidate_ids: set[int] | None) -> dict:
-    """Mask the selected candidates with typed sequential placeholders.
+def apply_anonymization(prompt: str, excluded_ids: set[int] | None = None, justification: str = "") -> dict:
+    """Mask every candidate with typed placeholders, except the vetoed ones.
 
-    ``candidate_ids=None`` masks every candidate. Returns
+    ``excluded_ids`` keeps those candidates verbatim — they must carry a
+    ``justification``; ``None`` masks everything. Returns
     ``{"sanitized", "report", "mapping"}``; the mapping (placeholder →
     original value) stays in memory only and must never be logged.
     """
     candidates = detect_pii(prompt)
-    if candidate_ids is not None:
-        candidates = [c for c in candidates if c.id in candidate_ids]
+    excluded = (excluded_ids or set()) & {c.id for c in candidates}
 
     counters: dict[str, int] = {}
     replacements = []
     for candidate in candidates:
+        if candidate.id in excluded:
+            continue
         counters[candidate.entity_type] = counters.get(candidate.entity_type, 0) + 1
         # Placeholder token: EMAIL_ADDRESS → EMAIL ([EMAIL_1]), IP_ADDRESS →
         # IP; every other type keeps its Presidio name (PHONE_NUMBER, URL…).
@@ -104,18 +106,24 @@ def apply_anonymization(prompt: str, candidate_ids: set[int] | None) -> dict:
         )
         sanitized = result.text
 
+    report = []
+    for candidate in candidates:
+        entry = {
+            "id": candidate.id,
+            "type": candidate.entity_type,
+            "start": candidate.start,
+            "end": candidate.end,
+        }
+        if candidate.id in excluded:
+            entry["action"] = "kept"
+            entry["justification"] = justification
+        else:
+            entry["action"] = "masked"
+        report.append(entry)
+
     return {
         "sanitized": sanitized,
-        "report": [
-            {
-                "id": candidate.id,
-                "type": candidate.entity_type,
-                "start": candidate.start,
-                "end": candidate.end,
-                "action": "masked",
-            }
-            for candidate, _ in replacements
-        ],
+        "report": report,
         "mapping": {
             placeholder: prompt[candidate.start : candidate.end]
             for candidate, placeholder in replacements

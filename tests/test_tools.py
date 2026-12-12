@@ -78,26 +78,44 @@ def test_two_emails_get_sequential_placeholders_numbered_per_type():
     }
 
 
-def test_partial_selection_masks_only_the_chosen_candidate():
+def test_excluded_candidate_is_kept_with_justification():
     phone = next(c for c in detect_pii(PROMPT_WITH_PII) if c.entity_type == "PHONE_NUMBER")
+    email = next(c for c in detect_pii(PROMPT_WITH_PII) if c.entity_type == "EMAIL_ADDRESS")
 
-    result = apply_anonymization(PROMPT_WITH_PII, {phone.id})
+    result = apply_anonymization(PROMPT_WITH_PII, {phone.id}, justification="real work number")
 
-    assert "[PHONE_NUMBER_1]" in result["sanitized"]
-    assert "415-555-0123" not in result["sanitized"]
-    # exact selection: the unchosen candidate stays verbatim
-    assert "jane@company.org" in result["sanitized"]
-    assert "[EMAIL_1]" not in result["sanitized"]
+    # the vetoed candidate stays verbatim, everything else is masked
+    assert "415-555-0123" in result["sanitized"]
+    assert "jane@company.org" not in result["sanitized"]
+    assert "[EMAIL_1]" in result["sanitized"]
+    # mapping only holds masked values
+    assert result["mapping"] == {"[EMAIL_1]": "jane@company.org"}
+    # report covers every candidate in position order
     assert result["report"] == [
         {
             "id": phone.id,
             "type": "PHONE_NUMBER",
             "start": phone.start,
             "end": phone.end,
+            "action": "kept",
+            "justification": "real work number",
+        },
+        {
+            "id": email.id,
+            "type": "EMAIL_ADDRESS",
+            "start": email.start,
+            "end": email.end,
             "action": "masked",
-        }
+        },
     ]
-    assert result["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
+
+
+def test_invalid_excluded_id_is_ignored():
+    result = apply_anonymization(PROMPT_WITH_PII, {999}, justification="whatever")
+
+    assert all(entry["action"] == "masked" for entry in result["report"])
+    assert "415-555-0123" not in result["sanitized"]
+    assert "jane@company.org" not in result["sanitized"]
 
 
 def test_original_values_never_appear_in_logs(caplog):
