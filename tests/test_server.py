@@ -54,6 +54,15 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
     assert result["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
 
 
+def test_tool_docstring_describes_veto_semantics():
+    # The docstring is the MCP tool's public contract: clients surface it,
+    # so it must describe mask-by-default + veto, not the old selection model.
+    doc = sanitize_prompt.__doc__ or ""
+    assert "masqué par défaut" in doc
+    assert "exclure" in doc
+    assert "balayage" in doc
+
+
 def test_sweep_keeps_legitimate_vetoes(monkeypatch):
     def vetoing_run(prompt, settings, holder):
         holder["prompt"] = prompt

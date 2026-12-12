@@ -16,9 +16,12 @@ mcp = MCPServer("pii-remover")
 def sanitize_prompt(prompt: str) -> dict:
     """Retourne ``{sanitized, report, mapping}`` : le prompt sans ses PII.
 
-    L'agent local lit le prompt et décide quoi masquer via ``finalize`` ;
-    s'il échoue le serveur échoue fermé, s'il n'appelle jamais ``finalize``
-    tous les candidats sont masqués.
+    Tout est masqué par défaut : l'agent local ne peut qu'exclure un
+    candidat avec justification (entry ``kept`` du report). Échec du LLM
+    local → erreur MCP (échec fermé) ; finalize absent, exclusion sans
+    justification ou plafond de tours → masquage total. Un balayage
+    déterministe escalade au masquage total si une PII inattendue
+    subsiste dans la sortie.
     """
     settings = Settings.from_env()
     # Détection préalable : une erreur déterministe échoue avant d'appeler le LLM.
