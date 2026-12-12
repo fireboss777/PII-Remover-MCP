@@ -42,6 +42,26 @@ ollama serve
 uv run python -m src.server
 ```
 
+## Docker
+
+```bash
+docker build -t pii-remover .
+```
+
+The container is the MCP stdio server; the LLM stays on the host. Point
+`OPENAI_BASE_URL` at it (llama.cpp example, port 9931):
+
+```bash
+docker run --rm -i \
+  --add-host host.docker.internal:host-gateway \
+  -e OPENAI_BASE_URL=http://host.docker.internal:9931/v1 \
+  -e PII_MODEL=local \
+  pii-remover
+```
+
+(`--add-host` is needed on Linux; Docker Desktop provides
+`host.docker.internal` out of the box.)
+
 ## E2E test
 
 `tests/test_e2e.py` runs the full pipeline against a real local LLM and is
