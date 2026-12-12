@@ -1,4 +1,4 @@
-# pii-remover
+# PII-Remover-MCP
 
 [![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-%E2%9C%93-blue?logo=openai&logoColor=white)](https://modelcontextprotocol.io)
 [![python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org)
@@ -67,7 +67,7 @@ uv run python -m src.server
 ## Docker
 
 ```bash
-docker build -t pii-remover .
+docker build -t pii-remover-mcp .
 ```
 
 The container is the MCP stdio server; the LLM stays on the host. Point
@@ -78,7 +78,7 @@ docker run --rm -i \
   --add-host host.docker.internal:host-gateway \
   -e OPENAI_BASE_URL=http://host.docker.internal:9931/v1 \
   -e PII_MODEL=local \
-  pii-remover
+  pii-remover-mcp
 ```
 
 (`--add-host` is needed on Linux; Docker Desktop provides
@@ -102,7 +102,7 @@ Example Claude Desktop configuration (`claude_desktop_config.json`):
 ```json
 {
   "mcpServers": {
-    "pii-remover": {
+    "PII-Remover-MCP": {
       "command": "uv",
       "args": [
         "run",

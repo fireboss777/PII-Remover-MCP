@@ -9,7 +9,7 @@ from src.agent import run_agent
 from src.config import Settings
 from src.tools import apply_anonymization, detect_pii
 
-mcp = MCPServer("pii-remover")
+mcp = MCPServer("PII-Remover-MCP")
 
 
 @mcp.tool()

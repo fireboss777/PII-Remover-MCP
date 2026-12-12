@@ -1,5 +1,5 @@
 [project]
-name = "pii-remover"
+name = "pii-remover-mcp"
 version = "0.1.0"
 description = "MCP server that strips PII from prompts using a local agent"
 requires-python = ">=3.11"
