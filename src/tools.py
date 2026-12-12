@@ -4,17 +4,41 @@ from dataclasses import dataclass
 
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NlpEngineProvider
+from presidio_analyzer.predefined_recognizers import (
+    CreditCardRecognizer,
+    CryptoRecognizer,
+    DateRecognizer,
+    EmailRecognizer,
+    IbanRecognizer,
+    IpRecognizer,
+    MacAddressRecognizer,
+    PhoneRecognizer,
+    UrlRecognizer,
+    UuidRecognizer,
+)
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig, RecognizerResult
+from spacy.util import is_package
 
 from src.config import Settings
 
 
+FR_SPACY_MODEL = "fr_core_news_sm"
+
+
 def _nlp_configuration() -> dict:
-    """Build Presidio's NLP config from the SPACY_MODEL setting."""
+    """Build Presidio's NLP config: English always, French when installed.
+
+    A missing French model must not break the engine (and must not trigger
+    Presidio's auto-download either), so it joins the config only if spaCy
+    reports it installed.
+    """
+    models = [{"lang_code": "en", "model_name": Settings.from_env().spacy_model}]
+    if is_package(FR_SPACY_MODEL):
+        models.append({"lang_code": "fr", "model_name": FR_SPACY_MODEL})
     return {
         "nlp_engine_name": "spacy",
-        "models": [{"lang_code": "en", "model_name": Settings.from_env().spacy_model}],
+        "models": models,
     }
 
 
@@ -23,6 +47,22 @@ _analyzer = AnalyzerEngine(
         nlp_configuration=_nlp_configuration()
     ).create_engine()
 )
+
+# Pattern recognizers are single-language (they default to "en"): mirror the
+# generic set for French so fr detection covers emails, phones, IBANs, cards…
+for _cls in (
+    CreditCardRecognizer,
+    CryptoRecognizer,
+    DateRecognizer,
+    EmailRecognizer,
+    IbanRecognizer,
+    IpRecognizer,
+    MacAddressRecognizer,
+    PhoneRecognizer,
+    UrlRecognizer,
+    UuidRecognizer,
+):
+    _analyzer.registry.add_recognizer(_cls(supported_language="fr"))
 
 _anonymizer = AnonymizerEngine()
 
@@ -37,9 +77,18 @@ class Candidate:
     excerpt: str
 
 
-def detect_pii(prompt: str) -> list[Candidate]:
-    """Return the PII spans found in *prompt*, ordered by position."""
-    results = _analyzer.analyze(prompt, language="en", score_threshold=0.5)
+def detect_pii(prompt: str, language: str | None = None, threshold: float | None = None) -> list[Candidate]:
+    """Return the PII spans found in *prompt*, ordered by position.
+
+    ``language`` and ``threshold`` default to ``PII_LANGUAGE`` and
+    ``PII_SCORE_THRESHOLD`` from the environment.
+    """
+    settings = Settings.from_env()
+    results = _analyzer.analyze(
+        prompt,
+        language=language or settings.language,
+        score_threshold=settings.score_threshold if threshold is None else threshold,
+    )
 
     # Keep the strongest spans only: e.g. the domain inside an email address
     # is also matched as a URL, but describes the same source text.

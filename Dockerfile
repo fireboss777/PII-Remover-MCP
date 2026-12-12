@@ -11,7 +11,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY src/ ./src
 RUN uv sync --frozen --no-dev
-RUN uv run python -m spacy download en_core_web_sm
+RUN uv run python -m spacy download en_core_web_sm fr_core_news_sm
 
 RUN useradd -m appuser
 USER appuser
