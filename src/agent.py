@@ -2,11 +2,24 @@
 
 from collections.abc import Callable
 
-from deepagents import FilesystemPermission, create_deep_agent
+from deepagents import (
+    FilesystemPermission,
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from langchain.chat_models import init_chat_model
 
 from src.config import Settings
 from src.tools import apply_anonymization, detect_pii
+
+# No subagent spawning: strip the `task` tool from every openai-provider
+# model (our local endpoints). Beta API, but deepagents is pinned.
+register_harness_profile(
+    "openai",
+    HarnessProfile(general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)),
+)
 
 SYSTEM_PROMPT = """You strip PII from the user's prompt, in three steps:
 1. Call detect_pii on the prompt to list the candidates (id, type, excerpt).
@@ -44,6 +57,21 @@ def make_finalize(holder: dict) -> Callable[..., str]:
     return finalize
 
 
+def _build_agent(model, finalize):
+    """Build the deep agent graph around *model* and the ``finalize`` tool."""
+    return create_deep_agent(
+        model=model,
+        tools=[detect_pii, finalize],
+        system_prompt=SYSTEM_PROMPT,
+        # Deny-all: a prompt from an untrusted source must never touch files.
+        permissions=[
+            FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny")
+        ],
+        # with_config merges with deepagents' defaults (recursion_limit 9999):
+        # 30 steps bounds a tool-looping local model instead of hanging for hours.
+    ).with_config({"recursion_limit": 30})
+
+
 def run_agent(prompt: str, settings: Settings, holder: dict) -> None:
     """Run the local agent on *prompt*; the agent writes ``holder["result"]``
     by calling ``finalize`` at least once."""
@@ -57,15 +85,4 @@ def run_agent(prompt: str, settings: Settings, holder: dict) -> None:
         # Local OpenAI-compatible endpoints only speak chat completions.
         use_responses_api=False,
     )
-    agent = create_deep_agent(
-        model=model,
-        tools=[detect_pii, finalize],
-        system_prompt=SYSTEM_PROMPT,
-        # Deny-all: a prompt from an untrusted source must never touch files.
-        permissions=[
-            FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny")
-        ],
-        # with_config merges with deepagents' defaults (recursion_limit 9999):
-        # 30 steps bounds a tool-looping local model instead of hanging for hours.
-    ).with_config({"recursion_limit": 30})
-    agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+    _build_agent(model, finalize).invoke({"messages": [{"role": "user", "content": prompt}]})

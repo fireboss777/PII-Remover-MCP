@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -183,6 +184,24 @@ def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
     # scripted veto of id 1 (the phone): kept verbatim, email masked
     assert "415-555-0123" in holder["result"]["sanitized"]
     assert "jane@company.org" not in holder["result"]["sanitized"]
+
+
+def test_agent_never_binds_the_task_tool():
+    # No subagent spawning: the agent must only expose detect_pii, finalize
+    # and the (denied) filesystem tools. Built with a real ChatOpenAI so the
+    # openai-provider harness profile resolves; never invoked, so no network.
+    model = init_chat_model(
+        "llama3.1",
+        model_provider="openai",
+        base_url="http://localhost:9/v1",
+        api_key="local",
+        use_responses_api=False,
+    )
+    built = agent._build_agent(model, make_finalize({}))
+
+    names = set(built.nodes["tools"].bound.tools_by_name)
+    assert "task" not in names
+    assert {"detect_pii", "finalize"} <= names
 
 
 def test_run_agent_bounds_recursion_limit(monkeypatch):
