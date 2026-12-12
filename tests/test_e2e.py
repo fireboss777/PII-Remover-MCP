@@ -60,5 +60,15 @@ def test_sanitize_prompt_end_to_end(monkeypatch):
     assert all(value in PROMPT for value in result["mapping"].values())
     assert all(key in result["sanitized"] for key in result["mapping"])
     assert re.search(r"\[(EMAIL|PHONE_NUMBER)_\d+\]", result["sanitized"])
-    # No detectable PII left in the output.
-    assert detect_pii(result["sanitized"]) == []
+    # No unexpected PII left: declared vetoes may remain, nothing else.
+    kept_texts = {
+        PROMPT[entry["start"] : entry["end"]]
+        for entry in result["report"]
+        if entry["action"] == "kept"
+    }
+    unexpected = [
+        candidate
+        for candidate in detect_pii(result["sanitized"])
+        if result["sanitized"][candidate.start : candidate.end] not in kept_texts
+    ]
+    assert unexpected == []

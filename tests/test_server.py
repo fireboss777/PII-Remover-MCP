@@ -54,6 +54,51 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
     assert result["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
 
 
+def test_sweep_keeps_legitimate_vetoes(monkeypatch):
+    def vetoing_run(prompt, settings, holder):
+        holder["prompt"] = prompt
+        email_id = next(c.id for c in detect_pii(prompt) if c.entity_type == "EMAIL_ADDRESS")
+        make_finalize(holder)([email_id], justification="public support inbox")
+
+    monkeypatch.setattr("src.server.run_agent", vetoing_run)
+
+    result = sanitize_prompt(PROMPT)
+
+    # the sweep re-detects the kept email but recognizes the declared veto
+    assert "jane@company.org" in result["sanitized"]
+    assert any(entry["action"] == "kept" for entry in result["report"])
+
+
+def test_sweep_escalates_to_mask_all_on_unexpected_leftover(monkeypatch):
+    def leaky_run(prompt, settings, holder):
+        # a result that forgot the email — and declared no veto for it
+        holder["prompt"] = prompt
+        holder["result"] = {
+            "sanitized": "My phone number is [PHONE_NUMBER_1] "
+            "and my email is jane@company.org.",
+            "report": [
+                {
+                    "id": 1,
+                    "type": "PHONE_NUMBER",
+                    "start": PROMPT.index("415-555-0123"),
+                    "end": PROMPT.index("415-555-0123") + len("415-555-0123"),
+                    "action": "masked",
+                }
+            ],
+            "mapping": {"[PHONE_NUMBER_1]": "415-555-0123"},
+        }
+
+    monkeypatch.setattr("src.server.run_agent", leaky_run)
+
+    result = sanitize_prompt(PROMPT)
+
+    # unexpected hit → the veto is dropped and everything is masked
+    assert "jane@company.org" not in result["sanitized"]
+    assert "[EMAIL_1]" in result["sanitized"]
+    assert len(result["report"]) == 2
+    assert set(result["mapping"].values()) == {"415-555-0123", "jane@company.org"}
+
+
 def test_runner_without_finalize_masks_every_candidate(monkeypatch):
     monkeypatch.setattr(
         "src.server.run_agent",

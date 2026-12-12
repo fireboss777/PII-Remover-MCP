@@ -41,7 +41,31 @@ def sanitize_prompt(prompt: str) -> dict:
         ) from exc
 
     # finalize jamais appelé (réponse non conforme) → masquage total.
-    return holder.get("result") or apply_anonymization(prompt, None)
+    result = holder.get("result") or apply_anonymization(prompt, None)
+    return _sweep(result, prompt)
+
+
+def _sweep(result: dict, prompt: str) -> dict:
+    """Re-detect PII in the agent's output; escalate to mask-all on surprises.
+
+    A hit whose text matches a declared veto (a ``kept`` entry) is allowed;
+    anything else drops the veto and masks every candidate. Two passes max.
+    """
+    for _ in range(2):
+        kept_texts = {
+            prompt[entry["start"] : entry["end"]]
+            for entry in result["report"]
+            if entry["action"] == "kept"
+        }
+        unexpected = [
+            candidate
+            for candidate in detect_pii(result["sanitized"])
+            if result["sanitized"][candidate.start : candidate.end] not in kept_texts
+        ]
+        if not unexpected:
+            return result
+        result = apply_anonymization(prompt, None)  # veto dropped: safety first
+    return result
 
 
 if __name__ == "__main__":
