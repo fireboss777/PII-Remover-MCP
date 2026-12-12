@@ -27,3 +27,6 @@ packages = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "e2e: needs a local OpenAI-compatible LLM endpoint (skipped if unreachable)",
+]

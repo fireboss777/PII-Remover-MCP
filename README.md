@@ -42,6 +42,18 @@ ollama serve
 uv run python -m src.server
 ```
 
+## E2E test
+
+`tests/test_e2e.py` runs the full pipeline against a real local LLM and is
+skipped automatically when no endpoint answers. The default base URL is
+`http://localhost:8080/v1` — check the port llama-server prints on startup
+(9931 on this build) and override with `E2E_BASE_URL` if needed:
+
+```bash
+uv run pytest -m e2e
+E2E_BASE_URL=http://localhost:9931/v1 uv run pytest -m e2e
+```
+
 The server speaks MCP over stdio: in practice, an MCP client launches it.
 Example Claude Desktop configuration (`claude_desktop_config.json`):
 
