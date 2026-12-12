@@ -12,13 +12,14 @@ from src.tools import detect_pii
 PROMPT = "My phone number is 415-555-0123 and my email is jane@company.org."
 
 
-def test_finalize_applies_anonymization_and_writes_holder_result():
+def test_finalize_vetoes_candidates_with_justification():
     phone = next(c for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
+    email = next(c for c in detect_pii(PROMPT) if c.entity_type == "EMAIL_ADDRESS")
     holder: dict = {}  # empty when make_finalize captures it
     finalize = make_finalize(holder)
     holder["prompt"] = PROMPT  # run_agent seeds this before invoking the agent
 
-    returned = finalize([phone.id])
+    returned = finalize([phone.id], justification="known work line")
 
     # shapes only apply_anonymization can produce
     assert holder["result"]["report"] == [
@@ -27,14 +28,35 @@ def test_finalize_applies_anonymization_and_writes_holder_result():
             "type": "PHONE_NUMBER",
             "start": phone.start,
             "end": phone.end,
+            "action": "kept",
+            "justification": "known work line",
+        },
+        {
+            "id": email.id,
+            "type": "EMAIL_ADDRESS",
+            "start": email.start,
+            "end": email.end,
             "action": "masked",
-        }
+        },
     ]
-    assert holder["result"]["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
-    assert "415-555-0123" not in holder["result"]["sanitized"]
-    assert "jane@company.org" in holder["result"]["sanitized"]
-    # the sanitized text is returned so the agent can health-check it
+    assert holder["result"]["mapping"] == {"[EMAIL_1]": "jane@company.org"}
+    assert "415-555-0123" in holder["result"]["sanitized"]  # vetoed: kept verbatim
+    assert "jane@company.org" not in holder["result"]["sanitized"]
+    # the sanitized text is returned so the agent can see the outcome
     assert returned == holder["result"]["sanitized"]
+
+
+def test_finalize_without_justification_masks_everything():
+    holder = {"prompt": PROMPT}
+    phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
+
+    # a veto with no justification is ignored: failure toward MORE masking
+    make_finalize(holder)([phone_id])
+
+    result = holder["result"]
+    assert "415-555-0123" not in result["sanitized"]
+    assert "jane@company.org" not in result["sanitized"]
+    assert all(entry["action"] == "masked" for entry in result["report"])
 
 
 def test_finalize_masks_everything_when_no_id_is_valid():
@@ -48,26 +70,26 @@ def test_finalize_masks_everything_when_no_id_is_valid():
     assert len(result["report"]) == 2
 
 
-def test_finalize_keeps_only_valid_ids():
+def test_finalize_ignores_invalid_excluded_ids_without_killing_the_veto():
     holder = {"prompt": PROMPT}
     phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
 
-    make_finalize(holder)([phone_id, 999])
+    make_finalize(holder)([phone_id, 999], justification="known work line")
 
     result = holder["result"]
-    assert "415-555-0123" not in result["sanitized"]
-    assert "jane@company.org" in result["sanitized"]  # invalid id ignored, not mask-all
-    assert len(result["report"]) == 1
+    assert "415-555-0123" in result["sanitized"]  # valid veto survives the bad id
+    assert "jane@company.org" not in result["sanitized"]
+    assert len(result["report"]) == 2
 
 
 def test_second_finalize_redoes_a_complete_anonymization_of_the_original():
     holder = {"prompt": PROMPT}
     finalize = make_finalize(holder)
     phone_id = next(c.id for c in detect_pii(PROMPT) if c.entity_type == "PHONE_NUMBER")
-    finalize([phone_id])  # round 1: mask the phone only
+    finalize([phone_id], justification="known work line")  # round 1: veto the phone
 
-    # round 2 (health-check): wider selection, ids from detect_pii on the original
-    finalize([c.id for c in detect_pii(PROMPT)])
+    # round 2: the veto is withdrawn → everything gets masked
+    finalize()
 
     result = holder["result"]
     # complete anonymization of the ORIGINAL prompt, single numbering
@@ -83,6 +105,14 @@ def test_second_finalize_redoes_a_complete_anonymization_of_the_original():
     # no placeholder collisions: each placeholder appears exactly once
     for placeholder in result["mapping"]:
         assert result["sanitized"].count(placeholder) == 1
+
+
+def test_system_prompt_instructs_veto_not_selection():
+    prompt = SYSTEM_PROMPT.lower()
+    assert "veto" in prompt
+    assert "justification" in prompt
+    # the LLM health-check is gone: a deterministic sweep replaces it
+    assert "health-check" not in prompt
 
 
 def test_finalize_never_raises_on_a_holder_without_prompt():
@@ -116,7 +146,7 @@ def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
             else:
                 tool_call = {
                     "name": "finalize",
-                    "args": {"selected_ids": [1]},
+                    "args": {"excluded_ids": [1], "justification": "scripted veto"},
                     "id": "call_1",
                     "type": "tool_call",
                 }
@@ -150,7 +180,9 @@ def test_run_agent_executes_finalize_through_the_real_graph(monkeypatch):
     assert any(SYSTEM_PROMPT in content for content in contents)
     assert any(PROMPT in content for content in contents)
     assert holder["prompt"] == PROMPT
-    assert "415-555-0123" not in holder["result"]["sanitized"]
+    # scripted veto of id 1 (the phone): kept verbatim, email masked
+    assert "415-555-0123" in holder["result"]["sanitized"]
+    assert "jane@company.org" not in holder["result"]["sanitized"]
 
 
 def test_run_agent_bounds_recursion_limit(monkeypatch):

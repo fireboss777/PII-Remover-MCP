@@ -23,8 +23,9 @@ def test_sanitize_prompt_is_registered_as_mcp_tool():
 def test_agent_calling_finalize_returns_its_decision(monkeypatch):
     def fake_run(prompt, settings, holder):
         holder["prompt"] = prompt
-        phone_id = next(c.id for c in detect_pii(prompt) if c.entity_type == "PHONE_NUMBER")
-        make_finalize(holder)([phone_id])  # agent chooses to mask the phone only
+        email_id = next(c.id for c in detect_pii(prompt) if c.entity_type == "EMAIL_ADDRESS")
+        # the agent vetoes the email as a false positive, with a justification
+        make_finalize(holder)([email_id], justification="public support inbox")
 
     monkeypatch.setattr("src.server.run_agent", fake_run)
 
@@ -32,7 +33,7 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
 
     assert set(result) == {"sanitized", "report", "mapping"}
     assert "415-555-0123" not in result["sanitized"]
-    assert "jane@company.org" in result["sanitized"]  # the agent's choice is honored
+    assert "jane@company.org" in result["sanitized"]  # the agent's veto is honored
     assert result["report"] == [
         {
             "id": 1,
@@ -40,7 +41,15 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
             "start": PROMPT.index("415-555-0123"),
             "end": PROMPT.index("415-555-0123") + len("415-555-0123"),
             "action": "masked",
-        }
+        },
+        {
+            "id": 2,
+            "type": "EMAIL_ADDRESS",
+            "start": PROMPT.index("jane@company.org"),
+            "end": PROMPT.index("jane@company.org") + len("jane@company.org"),
+            "action": "kept",
+            "justification": "public support inbox",
+        },
     ]
     assert result["mapping"] == {"[PHONE_NUMBER_1]": "415-555-0123"}
 

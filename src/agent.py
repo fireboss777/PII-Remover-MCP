@@ -1,4 +1,4 @@
-"""Local deep agent that decides which detected PII to mask via ``finalize``."""
+"""Local deep agent that vetoes false positives via ``finalize``."""
 
 from collections.abc import Callable
 
@@ -8,36 +8,37 @@ from langchain.chat_models import init_chat_model
 from src.config import Settings
 from src.tools import apply_anonymization, detect_pii
 
-SYSTEM_PROMPT = """You strip PII from the user's prompt, in four steps:
+SYSTEM_PROMPT = """You strip PII from the user's prompt, in three steps:
 1. Call detect_pii on the prompt to list the candidates (id, type, excerpt).
-2. Decide which candidates are real PII; ignore obvious false positives such as brand names.
-3. Call finalize with the ids to mask. Ids must come from detect_pii on the original prompt: if none is valid, finalize masks every candidate. It returns the sanitized text.
-4. Health-check: call detect_pii on the sanitized text. If PII remains, call finalize again with more ids from detect_pii on the original prompt (detection is deterministic — the same ids you already saw). Each call redoes the whole anonymization of the original prompt; the last finalize call wins.
+2. Every candidate is masked by default. You may only VETO a candidate you are confident is a false positive (brand names, generic numbers), and only with a short justification.
+3. Call finalize with the ids to veto and that justification. Ids must come from detect_pii on the original prompt; unknown ids and vetoes without a justification are ignored — they lead to MORE masking, never less. Each call redoes the whole anonymization of the original prompt; the last call wins.
 Always call finalize at least once before you answer."""
 
 
-def make_finalize(holder: dict) -> Callable[[list[int]], str]:
+def make_finalize(holder: dict) -> Callable[..., str]:
     """Build the ``finalize`` tool.
 
     Each call redoes the anonymization of the original prompt
-    (``holder["prompt"]``) with the selected candidates and writes
-    ``{"sanitized", "report", "mapping"}`` into ``holder["result"]`` — the
-    last call wins and is always a complete, self-consistent result.
-    Returns the sanitized text for the agent's health-check.
+    (``holder["prompt"]``) with every candidate masked except the vetoed
+    ones, and writes ``{"sanitized", "report", "mapping"}`` into
+    ``holder["result"]`` — the last call wins and is always a complete,
+    self-consistent result. Returns the sanitized text.
     """
 
-    def finalize(selected_ids: list[int]) -> str:
-        """Mask the selected detect_pii candidate ids; returns the sanitized text.
+    def finalize(excluded_ids: list[int] = [], justification: str = "") -> str:
+        """Veto the given detect_pii candidate ids (kept verbatim); returns
+        the sanitized text.
 
-        Ids not returned by a fresh detect_pii run are ignored; if none of
-        the given ids is valid, every candidate is masked.
+        Ids not returned by a fresh detect_pii run are ignored, and a veto
+        without a justification is ignored too: both lead to more masking.
         """
         # Always anonymize the ORIGINAL prompt from scratch: single numbering,
         # full mapping — a later call can never lose earlier mapping entries.
         prompt = holder.get("prompt", "")
-        valid_ids = {c.id for c in detect_pii(prompt)} & set(selected_ids)
-        # No valid id (hallucinated or empty selection) → mask everything.
-        holder["result"] = apply_anonymization(prompt, valid_ids or None)
+        valid_ids = {c.id for c in detect_pii(prompt)} & set(excluded_ids)
+        if not justification.strip():
+            valid_ids = set()  # an unjustified veto is no veto at all
+        holder["result"] = apply_anonymization(prompt, valid_ids, justification)
         return holder["result"]["sanitized"]
 
     return finalize
