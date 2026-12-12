@@ -1,6 +1,6 @@
 import logging
 
-from pii_remover.tools import (
+from src.tools import (
     _nlp_configuration,
     apply_anonymization,
     detect_pii,

@@ -1,4 +1,4 @@
-from pii_remover.config import Settings
+from src.config import Settings
 
 
 def test_defaults(monkeypatch):

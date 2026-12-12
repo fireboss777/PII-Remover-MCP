@@ -7,7 +7,7 @@ from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig, RecognizerResult
 
-from pii_remover.config import Settings
+from src.config import Settings
 
 
 def _nlp_configuration() -> dict:

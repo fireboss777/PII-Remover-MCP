@@ -5,8 +5,8 @@ from collections.abc import Callable
 from deepagents import FilesystemPermission, create_deep_agent
 from langchain.chat_models import init_chat_model
 
-from pii_remover.config import Settings
-from pii_remover.tools import apply_anonymization, detect_pii
+from src.config import Settings
+from src.tools import apply_anonymization, detect_pii
 
 SYSTEM_PROMPT = """You strip PII from the user's prompt, in four steps:
 1. Call detect_pii on the prompt to list the candidates (id, type, excerpt).

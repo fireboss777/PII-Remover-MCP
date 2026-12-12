@@ -5,9 +5,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR
 
-from pii_remover.agent import run_agent
-from pii_remover.config import Settings
-from pii_remover.tools import apply_anonymization, detect_pii
+from src.agent import run_agent
+from src.config import Settings
+from src.tools import apply_anonymization, detect_pii
 
 mcp = MCPServer("pii-remover")
 

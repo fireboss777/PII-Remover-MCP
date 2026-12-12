@@ -7,9 +7,9 @@ import pytest
 from langgraph.errors import GraphRecursionError
 from mcp.shared.exceptions import MCPError
 
-from pii_remover.agent import make_finalize
-from pii_remover.server import mcp, sanitize_prompt
-from pii_remover.tools import detect_pii
+from src.agent import make_finalize
+from src.server import mcp, sanitize_prompt
+from src.tools import detect_pii
 
 PROMPT = "My phone number is 415-555-0123 and my email is jane@company.org."
 CLEAN_PROMPT = "The weather is lovely and the sky is blue."
@@ -26,7 +26,7 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
         phone_id = next(c.id for c in detect_pii(prompt) if c.entity_type == "PHONE_NUMBER")
         make_finalize(holder)([phone_id])  # agent chooses to mask the phone only
 
-    monkeypatch.setattr("pii_remover.server.run_agent", fake_run)
+    monkeypatch.setattr("src.server.run_agent", fake_run)
 
     result = sanitize_prompt(PROMPT)
 
@@ -47,7 +47,7 @@ def test_agent_calling_finalize_returns_its_decision(monkeypatch):
 
 def test_runner_without_finalize_masks_every_candidate(monkeypatch):
     monkeypatch.setattr(
-        "pii_remover.server.run_agent",
+        "src.server.run_agent",
         lambda prompt, settings, holder: None,  # answers but never calls finalize
     )
 
@@ -77,7 +77,7 @@ def test_runner_failure_fails_closed_with_base_url(monkeypatch, error):
     def boom(prompt, settings, holder):
         raise error
 
-    monkeypatch.setattr("pii_remover.server.run_agent", boom)
+    monkeypatch.setattr("src.server.run_agent", boom)
 
     with pytest.raises(MCPError) as excinfo:
         sanitize_prompt(PROMPT)  # no return value: fail closed, never a prompt
@@ -93,7 +93,7 @@ def test_turn_ceiling_masks_every_candidate(monkeypatch):
     def ceiling(prompt, settings, holder):
         raise GraphRecursionError("Recursion limit of 30 reached")
 
-    monkeypatch.setattr("pii_remover.server.run_agent", ceiling)
+    monkeypatch.setattr("src.server.run_agent", ceiling)
 
     result = sanitize_prompt(PROMPT)
 
@@ -107,7 +107,7 @@ def test_clean_prompt_still_invokes_runner_once(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
-        "pii_remover.server.run_agent",
+        "src.server.run_agent",
         lambda prompt, settings, holder: calls.append(prompt),
     )
 

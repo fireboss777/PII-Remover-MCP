@@ -4,10 +4,10 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from pii_remover import agent
-from pii_remover.agent import SYSTEM_PROMPT, make_finalize, run_agent
-from pii_remover.config import Settings
-from pii_remover.tools import detect_pii
+from src import agent
+from src.agent import SYSTEM_PROMPT, make_finalize, run_agent
+from src.config import Settings
+from src.tools import detect_pii
 
 PROMPT = "My phone number is 415-555-0123 and my email is jane@company.org."
 
