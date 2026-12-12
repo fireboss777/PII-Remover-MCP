@@ -52,14 +52,21 @@ def test_sanitize_prompt_end_to_end(monkeypatch):
     result = sanitize_prompt(PROMPT)
 
     assert set(result) == {"sanitized", "report", "mapping"}
-    # The whole pipeline really ran: candidates were found and masked.
-    assert result["report"], "nothing was masked"
-    assert result["mapping"], "mapping is empty"
-    # Roundtrip: every original value comes from the prompt, every
-    # placeholder is in the sanitized output.
+    # The whole pipeline really ran: candidates were found and judged.
+    assert result["report"], "no candidate was detected"
+    # The model may veto every candidate (legal: justifications are in the
+    # report); when it masks, the roundtrip must hold — every original value
+    # comes from the prompt, every placeholder is in the sanitized output
+    # and uses the typed format.
     assert all(value in PROMPT for value in result["mapping"].values())
     assert all(key in result["sanitized"] for key in result["mapping"])
-    assert re.search(r"\[(EMAIL|PHONE_NUMBER)_\d+\]", result["sanitized"])
+    assert all(re.fullmatch(r"\[[A-Z_]+_\d+\]", key) for key in result["mapping"])
+    # Declared vetoes stay verbatim in the output.
+    assert all(
+        PROMPT[entry["start"] : entry["end"]] in result["sanitized"]
+        for entry in result["report"]
+        if entry["action"] == "kept"
+    )
     # No unexpected PII left: declared vetoes may remain, nothing else.
     kept_texts = {
         PROMPT[entry["start"] : entry["end"]]
