@@ -1628,17 +1628,17 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "deepagents" },
-    { name = "langchain" },
-    { name = "langchain-openai" },
-    { name = "mcp" },
-    { name = "presidio-analyzer" },
-    { name = "presidio-anonymizer" },
-    { name = "spacy" },
+    { name = "deepagents", specifier = "==0.7.49" },
+    { name = "langchain", specifier = "==1.6.0" },
+    { name = "langchain-openai", specifier = "==1.8.8" },
+    { name = "mcp", specifier = "==2.3.0" },
+    { name = "presidio-analyzer", specifier = "==2.2.366" },
+    { name = "presidio-anonymizer", specifier = "==2.2.366" },
+    { name = "spacy", specifier = "==3.8.21" },
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest" }]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "pluggy"
