@@ -2,27 +2,39 @@
 
 MCP server (stdio) that strips PII (emails, phone numbers, …) from a prompt
 before it is sent to a local LLM. Detection is deterministic (Presidio +
-spaCy); a local agent (deepagents) decides which candidates to mask.
+spaCy); a local agent (deepagents) may veto false positives — everything
+else is masked.
 
 ## How it works
 
 1. `detect_pii` lists the candidates (id, type, offsets, excerpt) —
    deterministic detection, no LLM.
-2. The local agent (model `PII_MODEL`) judges which candidates are real PII
-   and calls `finalize`.
+2. Every candidate is masked **by default**. The local agent (model
+   `PII_MODEL`) may only VETO a candidate it judges a false positive, and
+   only with a justification, via `finalize`.
 3. `finalize` re-anonymizes the original prompt with typed placeholders
    (`[EMAIL_1]`, `[PHONE_NUMBER_1]`, …) and returns
-   `{sanitized, report, mapping}`.
+   `{sanitized, report, mapping}`; `report` marks each candidate
+   `masked` or `kept` (with its `justification`).
+4. A deterministic sweep re-detects PII in the output: any leftover that
+   is not a declared veto escalates to masking everything.
 
 Local LLM failure → MCP error (fail-closed): an unsanitized prompt never
-leaves the server. If the agent never calls `finalize`, every detected
-candidate is masked.
+leaves the server. If the agent never calls `finalize` — or vetoes without
+a justification — every detected candidate is masked.
 
 ## Installation
 
 ```bash
 uv sync
 uv run python -m spacy download en_core_web_sm
+```
+
+Optional, for French detection (`PII_LANGUAGE=fr`) — the Docker image
+ships both models:
+
+```bash
+uv run python -m spacy download fr_core_news_sm
 ```
 
 ## Local LLM (Ollama)
@@ -99,44 +111,50 @@ Example Claude Desktop configuration (`claude_desktop_config.json`):
 
 `sanitize_prompt(prompt: str)` → `{"sanitized", "report", "mapping"}`.
 
-Real example (anonymizer output, all candidates masked):
+Real example (the agent vetoed the phone as a public support line):
 
 ```json
 {
-  "sanitized": "My phone is [PHONE_NUMBER_1], email [EMAIL_1]",
+  "sanitized": "My phone is +1 415 555 0123, email [EMAIL_1]",
   "report": [
-    { "id": 1, "type": "PHONE_NUMBER", "start": 12, "end": 27, "action": "masked" },
+    { "id": 1, "type": "PHONE_NUMBER", "start": 12, "end": 27, "action": "kept", "justification": "public support line" },
     { "id": 2, "type": "EMAIL_ADDRESS", "start": 35, "end": 51, "action": "masked" }
   ],
   "mapping": {
-    "[PHONE_NUMBER_1]": "+1 415 555 0123",
     "[EMAIL_1]": "jane@example.com"
   }
 }
 ```
 
-The agent may mask a subset of the candidates: `report` only lists what was
-actually masked (`action: "masked"`), and `mapping` maps each placeholder
-back to its original value. The `start`/`end` offsets in `report` index the
-original prompt, not `sanitized`.
+`report` lists every candidate: `masked` entries were replaced, `kept`
+entries survived an explicit veto (each carrying its `justification`).
+`mapping` only holds masked values, mapping each placeholder back to its
+original value. The `start`/`end` offsets in `report` index the original
+prompt, not `sanitized`.
 
 ## Environment variables
 
 The server reads the process environment (no automatic `.env` loading);
-`.env.example` documents the 4 variables, whose defaults are also built into
-the code:
+`.env.example` documents the 6 variables, whose defaults are also built
+into the code:
 
-| Variable          | Default                     | Role                                                     |
-| ----------------- | --------------------------- | -------------------------------------------------------- |
-| `OPENAI_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible endpoint (Ollama by default)            |
-| `OPENAI_API_KEY`  | `local`                     | API key (dummy value for local endpoints)                |
-| `PII_MODEL`       | `llama3.1`                  | Model used by the agent                                  |
-| `SPACY_MODEL`     | `en_core_web_sm`            | spaCy model for Presidio (download it, see Installation) |
+| Variable              | Default                     | Role                                                     |
+| --------------------- | --------------------------- | -------------------------------------------------------- |
+| `OPENAI_BASE_URL`     | `http://localhost:11434/v1` | OpenAI-compatible endpoint (Ollama by default)            |
+| `OPENAI_API_KEY`      | `local`                     | API key (dummy value for local endpoints)                |
+| `PII_MODEL`           | `llama3.1`                  | Model used by the agent                                  |
+| `SPACY_MODEL`         | `en_core_web_sm`            | English spaCy model for Presidio (see Installation)      |
+| `PII_LANGUAGE`        | `en`                        | Detection language (`en` or `fr`)                        |
+| `PII_SCORE_THRESHOLD` | `0.3`                       | Minimum detection score (lower = more recall)            |
 
 ## Limitations
 
-- Detection is tuned for English (Presidio/spaCy, language fixed to `en`):
-  quality drops on other languages and depends on the models used.
+- Detection language is configurable (`en`/`fr`), but quality depends on
+  the underlying models: the French NER comes from the small
+  `fr_core_news_sm`, so it produces more false positives (the agent can
+  veto them, extra detections get masked). Presidio ships no
+  France-specific recognizers (SIRET, INE…); French support covers the
+  generic patterns — email, French phone numbers, FR IBANs, cards, IP.
 - `mapping` (placeholder → original value) is only returned to the tool
   caller; it is never persisted or logged.
 - Setting the `presidio-analyzer` logger to DEBUG can log raw prompt text
