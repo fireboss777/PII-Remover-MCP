@@ -10,10 +10,12 @@
 [![uv](https://img.shields.io/pypi/v/uv?label=uv)](https://docs.astral.sh/uv/)
 [![docker](https://img.shields.io/badge/docker-ready-blue?logo=docker&logoColor=white)](Dockerfile)
 
-MCP server (stdio) that strips PII (emails, phone numbers, …) from a prompt
-before it is sent to a local LLM. Detection is deterministic (Presidio +
-spaCy); a local agent (deepagents) may veto false positives — everything
-else is masked.
+MCP server (stdio) that sanitizes prompts: it strips PII (emails, phone
+numbers, …) before you forward the prompt to the LLM that answers it. The
+judging agent runs on your local model (`PII_MODEL`) — point it only at a
+local endpoint; the raw prompt must never leave your machine. Detection is
+deterministic (Presidio + spaCy); the agent (deepagents) may only veto
+false positives — everything else is masked.
 
 ## How it works
 
